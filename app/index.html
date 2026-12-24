@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2e5c4d">
+<title>围棋入门训练</title>
+<link rel="icon" href="assets/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="layout">
+
+  <section class="board-col">
+    <header class="topbar">
+      <h1>围棋入门训练<span class="subtitle" id="ruleSub">9路 · 数子法 · 黑贴5.5点</span></h1>
+      <div class="topbar-actions">
+        <button id="btnHelp" class="icon-btn" title="规则说明" aria-label="规则说明">？</button>
+        <button id="btnSettings" class="icon-btn" title="设置" aria-label="设置">⚙</button>
+      </div>
+    </header>
+
+    <div id="boardWrap"><canvas id="board"></canvas></div>
+
+    <div id="statusBar" class="status">准备开始…</div>
+
+    <div class="controls">
+      <button id="btnUndo">悔棋</button>
+      <button id="btnPass">停一手</button>
+      <button id="btnSuggest">提示</button>
+      <button id="btnHint">局势</button>
+      <button id="btnResign">认输</button>
+      <button id="btnNew" class="primary">新对局</button>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div id="infoCard" class="panel">
+      <div class="panel-title">对局概览</div>
+      <div class="info-grid">
+        <div class="info-cell">进度<b id="infoMove">—</b></div>
+        <div class="info-cell">轮次<b id="infoTurn">—</b></div>
+        <div class="info-cell">黑提子<b id="infoCapB">0</b></div>
+        <div class="info-cell">白提子<b id="infoCapW">0</b></div>
+        <div class="info-cell wide">局势提示<b id="infoEst">点「局势」查看粗估</b></div>
+      </div>
+    </div>
+
+    <div id="scoringPanel" class="panel" hidden>
+      <div class="panel-title">数子阶段</div>
+      <p id="scoringText" class="muted small"></p>
+      <div class="row">
+        <button id="btnScoreOk" class="primary">确认数子</button>
+        <button id="btnScoreBack">继续对局</button>
+      </div>
+    </div>
+
+    <div id="resultPanel" class="panel" hidden>
+      <div class="panel-title" id="resultTitle">对局结束</div>
+      <p id="resultText"></p>
+      <div class="row">
+        <button id="btnAgain" class="primary">再来一局</button>
+        <button id="btnNewFromResult">换个难度</button>
+      </div>
+    </div>
+
+    <div class="panel teach-panel">
+      <div class="panel-title">讲解与点评</div>
+      <div id="teachLog" class="teach-log">
+        <div class="teach-empty">开始对局后，AI 的每一步讲解和你每手棋的点评都会显示在这里。</div>
+      </div>
+    </div>
+
+    <details class="panel record-card" open>
+      <summary><div class="panel-title">对局记录</div></summary>
+      <div id="recordLog" class="record-list">
+        <div class="rec-empty">还没有落子。</div>
+      </div>
+    </details>
+  </aside>
+
+</div>
+
+<!-- 新对局 -->
+<div class="modal-overlay" id="mNew" hidden>
+  <div class="modal">
+    <div class="panel-title">新对局</div>
+    <div class="field">
+      <div class="field-label">棋盘大小</div>
+      <label class="opt"><input type="radio" name="bsize" value="9" checked><b>9 路</b> · 入门练习盘，黑贴 5.5 点</label>
+      <label class="opt"><input type="radio" name="bsize" value="13"><b>13 路</b> · 过渡盘，黑贴 6.5 点</label>
+      <label class="opt"><input type="radio" name="bsize" value="19"><b>19 路</b> · 标准大棋盘（上课常用），黑贴 7.5 点</label>
+    </div>
+    <div class="field">
+      <div class="field-label">AI 难度</div>
+      <label class="opt"><input type="radio" name="level" value="1"><b>入门</b> · 会犯错，适合第一次下棋</label>
+      <label class="opt"><input type="radio" name="level" value="2" checked><b>初级</b> · 懂提子、逃子和布局</label>
+      <label class="opt"><input type="radio" name="level" value="3"><b>进阶</b> · 会算征子，最能打</label>
+    </div>
+    <div class="field">
+      <div class="field-label">你执什么棋（黑棋先下）</div>
+      <label class="opt"><input type="radio" name="color" value="1" checked><b>执黑</b> · 你先下</label>
+      <label class="opt"><input type="radio" name="color" value="2"><b>执白</b> · AI 先下</label>
+    </div>
+    <div class="row">
+      <button id="btnStart" class="primary">开始对局</button>
+      <button id="btnCancelNew">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 设置 -->
+<div class="modal-overlay" id="mSettings" hidden>
+  <div class="modal">
+    <div class="panel-title">设置</div>
+    <div class="field">
+      <div class="field-label">主题</div>
+      <select id="selTheme">
+        <option value="auto">跟随系统</option>
+        <option value="light">浅色</option>
+        <option value="dark">深色</option>
+      </select>
+    </div>
+    <div class="field">
+      <label class="opt"><input type="checkbox" id="chkConfirm"> 触屏二次点击确认落子（防误触）</label>
+      <label class="opt"><input type="checkbox" id="chkSound"> 落子与提子音效</label>
+    </div>
+    <div class="row"><button id="btnCloseSettings" class="primary">完成</button></div>
+  </div>
+</div>
+
+<!-- 规则说明 -->
+<div class="modal-overlay" id="mHelp" hidden>
+  <div class="modal wide">
+    <div class="panel-title">十分钟看懂规则</div>
+    <div class="help-body">
+      <p><b>目标：</b>围出比对方多的地盘。棋盘上直线相邻的同色棋子连成一块，共享的相邻空点叫“<b>气</b>”。</p>
+      <p><b>提子：</b>一块棋的最后一口气被占掉，整块就被提走（从棋盘上拿掉）。</p>
+      <p><b>禁自杀：</b>落子后自己这块棋没有气，且又提不掉对方的子 → 不能下。</p>
+      <p><b>打劫：</b>刚被提一子时，不能马上回提，要先在别处下一手（找劫材）。</p>
+      <p><b>看坐标：</b>棋盘横向字母 A～T（围棋惯例<b>跳过 I</b>），纵向数字自上而下，讲解里的“下在 D5”就是这样读出来的。</p>
+      <p><b>终局：</b>双方都“停一手”就进入数子：先把死子拿掉，再数每方的“棋子 + 围住的空点”。白棋另加贴目——9 路盘贴 <b>5.5 点</b>、13 路贴 6.5 点、19 路贴 7.5 点（本应用采用中国数子规则，新对局时可选棋盘大小）。</p>
+      <p><b>上手建议：</b>先抢角和边，别把棋下成一条线；被“打吃”（只剩一口气）要马上逃或连。</p>
+      <p class="muted small">触屏设备默认两次点击确认落子（可在设置里关闭）；点“局势”看形势估计，点下方的“悔棋”按钮撤回一手。</p>
+    </div>
+    <div class="row"><button id="btnCloseHelp" class="primary">明白了，开始下棋</button></div>
+  </div>
+</div>
+
+<!-- 确认框 -->
+<div class="modal-overlay" id="mConfirm" hidden>
+  <div class="modal">
+    <div class="panel-title" id="confirmTitle">确认</div>
+    <p id="confirmText"></p>
+    <div class="row">
+      <button id="btnConfirmYes" class="danger">确定</button>
+      <button id="btnConfirmNo">取消</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+
+<script src="js/go-engine.js"></script>
+<script src="js/go-ai.js"></script>
+<script src="js/go-teach.js"></script>
+<script src="js/go-sound.js"></script>
+<script src="js/go-ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

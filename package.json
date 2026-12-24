@@ -1,0 +1,13 @@
+{
+  "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/cli": "^8.6.2",
+    "@capacitor/core": "^8.6.2"
+  },
+  "scripts": {
+    "test": "node tests/test-rules.js && node tests/test-teach.js && node tests/test-ai.js && node tests/test-board-sizes.js"
+  },
+  "license": "MIT",
+  "name": "go-beginner-trainer",
+  "version": "1.5.0"
+}

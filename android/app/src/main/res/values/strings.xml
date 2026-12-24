@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">围棋入门训练</string>
+    <string name="title_activity_main">围棋入门训练</string>
+    <string name="package_name">com.lzp.gotrainer</string>
+    <string name="custom_url_scheme">com.lzp.gotrainer</string>
+</resources>

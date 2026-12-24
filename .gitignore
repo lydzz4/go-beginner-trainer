@@ -1,0 +1,44 @@
+# Node
+node_modules/
+
+# 构建产物（可随时重新生成）
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+
+# 签名材料：绝不入库/不入分享包
+android/app/go-trainer-release.keystore
+android/app/keystore.properties
+
+# 本机路径配置
+android/local.properties
+
+# 构建日志与临时
+android/build-log.txt
+*.log
+
+# Publication boundaries
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+keystore.properties
+.env
+.env.*
+**/local.properties
+**/google-services.json
+*.apk
+*.aab
+**/.gradle/
+**/build/
+**/node_modules/
+android/app/src/main/assets/
+android/capacitor-cordova-android-plugins/
+*.log
+**/.idea/
+**/.vscode/
+.DS_Store
+Thumbs.db
+__pycache__/
