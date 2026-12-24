@@ -28,7 +28,8 @@ console.log('== AI 讲解 ==');
   const text = T.explainAIMove(g, { i: E.parseCoord('E5', 9) }, 3);
   contains(text, '提', '提子讲解含“提”');
   contains(text, 'E5', '提子讲解含坐标 E5');
-  contains(text, '下一步打算', '提子讲解含未来动机');
+  contains(text, '下一步建议', '提子讲解含可行建议');
+  ok(text.includes('归属尚未确定'), '提子后空点不是确定地盘');
 }
 {
   // 提劫说明

@@ -388,3 +388,15 @@ select {
   box-shadow: 0 6px 20px rgba(0, 0, 0, .25);
 }
 #toast.show { opacity: 1; }
+
+.teach-scope { display:flex; align-items:center; justify-content:space-between; gap:.5rem; font-size:13px; color:var(--muted); margin-bottom:8px; }
+#teachNotice { margin-bottom:8px; }
+#teachLog { max-height:none; overflow:visible; }
+#teachHistory { margin-top:8px; }
+#teachHistorySummary { cursor:pointer; font-weight:600; }
+
+.teach-scope { white-space: nowrap; }
+.teach-scope select { flex: 1; min-width: 0; width: auto; }
+@media (max-width: 959px) { .teach-panel { order:-2; } #scoringPanel, #resultPanel { order:-3; } .topbar h1 { flex-direction:column; align-items:flex-start; gap:3px; } .topbar h1 .subtitle { white-space:normal; } }
+
+.teach-body { white-space: pre-line; overflow-wrap: anywhere; }

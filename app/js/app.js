@@ -3,10 +3,16 @@
  * app.js —— 界面控制器：对局流程、按钮、讲解流水、存档、触控交互
  */
 (function () {
-  const E = window.GoEngine, AI = window.GoAI, T = window.GoTeach;
+  const E = window.GoEngine, AI = window.GoAI, T = window.GoTeach, L = window.GoTeachLog;
   const $ = id => document.getElementById(id);
   const SAVE_KEY = 'gotrainer.v1';
-  const LEVEL_NAMES = ['', '入门', '初级', '进阶'];
+  const LEVEL_NAMES = { 2: '围棋萌新（初级）', 3: '初入棋道（入门进阶）', 4: '柯洁（KataGo 实验挑战）' };
+  function neuralSupported() {
+    return (location.protocol === 'http:' || location.protocol === 'https:') && typeof Worker !== 'undefined' && !!window.GoNeural;
+  }
+  function normalizeAppLevel(level) {
+    return Number(level) === 4 ? (neuralSupported() ? 4 : 3) : AI.normalizeTrainingLevel(level);
+  }
   const KOMI_BY_SIZE = { 9: 5.5, 13: 6.5, 19: 7.5 };
   const SIZE_NAMES = { 9: '9 路', 13: '13 路', 19: '19 路' };
 
@@ -18,16 +24,23 @@
     sound: true,
     aiThinking: false,
     aiTimer: null,
+    aiEpoch: 0, neuralSession: null, neuralPending: false,
     pending: -1,
     hint: -1,
     showOverlay: false,
     inf: null,
     theme: 'auto',
-    confirmMode: !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches),
-    resultAnnounced: false,
+    confirmMode: true, confirmModeExplicit: false,
+    resultAnnounced: false, teaching: [], teachCount: 1,
   };
 
+  function stopNeural() {
+    if (App.neuralSession) { App.neuralSession.close(); App.neuralSession = null; }
+    App.neuralPending = false;
+  }
   function cancelAITimer() {
+    App.aiEpoch++;
+    if (App.neuralPending) stopNeural();
     if (App.aiTimer) { clearTimeout(App.aiTimer); App.aiTimer = null; }
     App.aiThinking = false;
   }
@@ -57,38 +70,34 @@
     yes.onclick = () => { cleanup(); onYes(); };
     no.onclick = cleanup;
   }
-  function addTeach(tag, text, level, mv) {
-    const log = $('teachLog');
-    const empty = log.querySelector('.teach-empty');
-    if (empty) empty.remove();
-    const div = document.createElement('div');
-    div.className = 'teach-item ' + (level || 'info');
-    const head = document.createElement('div');
-    head.className = 'head';
-    const tagEl = document.createElement('span');
-    tagEl.className = 'tag';
-    tagEl.textContent = tag;
-    head.appendChild(tagEl);
-    if (mv !== undefined) {
-      const mvEl = document.createElement('span');
-      mvEl.className = 'mvno';
-      mvEl.textContent = '第 ' + mv + ' 手';
-      head.appendChild(mvEl);
-    }
-    const body = document.createElement('div');
-    body.textContent = text;
-    div.appendChild(head);
-    div.appendChild(body);
-    log.prepend(div);
-    while (log.children.length > 40) log.removeChild(log.lastChild);
+
+  function makeTeach(e){
+    const div=document.createElement('div');div.className='teach-item '+(e.level||'info');
+    const head=document.createElement('div');head.className='head';
+    const tag=document.createElement('span');tag.className='tag';tag.textContent=e.tag;head.appendChild(tag);
+    if(e.move){const n=document.createElement('span');n.className='mvno';n.textContent='第 '+e.move+' 手';head.appendChild(n);}
+    const body=document.createElement('div');body.className='teach-body';body.textContent=e.text;div.append(head,body);return div;
+  }
+  function renderTeach(){
+    const v=L.view(App.teaching,App.game?App.game.moveNumber:0,App.teachCount);
+    const log=$('teachLog'),history=$('teachHistory');
+    log.replaceChildren(...v.current.map(makeTeach));
+    if(!v.current.length){const empty=document.createElement('div');empty.className='teach-empty';empty.textContent='下完一手后，这里会显示该手的讲解。旧版存档没有讲解时不补写历史。';log.appendChild(empty);}
+    history.replaceChildren(...v.history.map(makeTeach));
+    $('teachHistorySummary').textContent='复盘记录（'+v.history.length+' 手）';
+  }
+  function clearTeachNotice(){$('teachNotice').replaceChildren();$('teachNotice').hidden=true;}
+  function addTeach(tag,text,level,mv){
+    if(Number.isInteger(mv)&&mv>0){App.teaching=L.add(App.teaching,{move:mv,tag,text,level},App.game.moveNumber);clearTeachNotice();renderTeach();}
+    else{const notice=$('teachNotice');notice.replaceChildren(makeTeach({tag,text,level}));notice.hidden=false;}
   }
 
   // ---------- 存档 ----------
   function persist() {
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify({
-        settings: { level: App.level, boardSize: App.boardSize, playerColor: App.playerColor, theme: App.theme, confirmMode: App.confirmMode, sound: App.sound },
-        game: App.game ? App.game.toJSON() : null,
+        settings: { level: App.level, boardSize: App.boardSize, playerColor: App.playerColor, theme: App.theme, confirmMode: App.confirmMode, confirmModeExplicit: App.confirmModeExplicit, sound: App.sound },
+        game: App.game ? App.game.toJSON() : null, teaching: App.teaching,
       }));
     } catch (e) { /* 存储不可用时忽略 */ }
   }
@@ -98,15 +107,15 @@
       if (!raw) return false;
       const o = JSON.parse(raw);
       if (o.settings) {
-        App.level = o.settings.level || 2;
+        App.level = normalizeAppLevel(o.settings.level);
         App.boardSize = KOMI_BY_SIZE[o.settings.boardSize] ? o.settings.boardSize : 9;
         App.playerColor = o.settings.playerColor || E.BLACK;
         App.theme = o.settings.theme || 'auto';
-        if (typeof o.settings.confirmMode === 'boolean') App.confirmMode = o.settings.confirmMode;
+        App.confirmModeExplicit = o.settings.confirmModeExplicit === true && typeof o.settings.confirmMode === 'boolean'; App.confirmMode = App.confirmModeExplicit ? o.settings.confirmMode : true;
         App.sound = o.settings.sound !== false;
       }
       if (o.game && typeof o.game === 'object') {
-        App.game = E.GoGame.fromJSON(o.game);
+        App.game = E.GoGame.fromJSON(o.game); App.teaching=L.valid(o.teaching,App.game.moveNumber);
         return true;
       }
     } catch (e) { /* 损坏则重新开始 */ }
@@ -116,6 +125,8 @@
   // ---------- 对局流程 ----------
   function newGame() {
     cancelAITimer();
+    App.level = normalizeAppLevel(App.level);
+    stopNeural();
     const size = App.boardSize;
     App.game = new E.GoGame(size, KOMI_BY_SIZE[size]);
     const sub = document.getElementById('ruleSub');
@@ -126,7 +137,7 @@
     App.showOverlay = false;
     App.inf = null;
     App.resultAnnounced = false;
-    $('teachLog').innerHTML = '<div class="teach-empty">开始对局后，AI 的每一步讲解和你每手棋的点评都会显示在这里。</div>';
+    App.teaching=[]; clearTeachNotice(); $('teachHistoryDetails').open=false; renderTeach();
     addTeach('对局开始', `AI 难度：${LEVEL_NAMES[App.level]}；你执${App.playerColor === E.BLACK ? '黑（先手）' : '白'}。${SIZE_NAMES[size]}棋盘、中国数子规则、黑贴${KOMI_BY_SIZE[size]}点。祝下得开心！`, 'info');
     persist();
     render();
@@ -139,14 +150,38 @@
     cancelAITimer();
     App.aiThinking = true;
     render();
-    App.aiTimer = setTimeout(() => {
+    const ticket = App.aiEpoch, game = App.game;
+    App.aiTimer = setTimeout(async () => {
       App.aiTimer = null;
       if (!App.game || App.game.phase !== 'play' || App.game.turn === App.playerColor) {
         App.aiThinking = false; render(); return;
       }
       let mv;
-      try { mv = AI.chooseMove(App.game, App.level); }
+      try {
+        if (App.level === 4) {
+          if (!App.neuralSession) App.neuralSession = window.GoNeural.createSession({
+            workerUrl: new URL('katago/katago-worker.js', location.href).href,
+            modelUrl: new URL('katago/models/balanced.binpack', location.href).href,
+            timeoutMs: 25000,
+          });
+          App.neuralPending = true;
+          try {
+            const result = await App.neuralSession.analyze(game, { backend: 'wasm', visits: 12, maxTimeMs: 2500 });
+            if (ticket !== App.aiEpoch || game !== App.game || game.phase !== 'play') return;
+            App.neuralPending = false;
+            mv = { ...result.move, visits: result.visits, engine: 'KataGo', reviewText: result.review?.text };
+          } catch (err) {
+            if (ticket !== App.aiEpoch || game !== App.game || game.phase !== 'play') return;
+            stopNeural();
+            App.level = 3;
+            toast('KataGo 无法运行，已切回入门进阶（非神经网络）');
+            addTeach('引擎降级', 'KataGo 本地引擎未能完成本手，已明确切回入门进阶。', 'warn');
+            mv = AI.chooseMove(game, 3);
+          }
+        } else mv = AI.chooseMove(game, App.level);
+      }
       catch (e) { console.error('AI 异常', e); mv = { pass: true, reason: 'no-profit' }; }
+      if (ticket !== App.aiEpoch || game !== App.game || game.phase !== 'play') return;
       applyAIMove(mv);
     }, 380 + Math.random() * 420);
   }
@@ -157,20 +192,20 @@
       cancelAITimer(); render(); return; // 过期定时器：不应代玩家落子
     }
     if (mv.pass) {
-      const text = T.explainAIMove(game, { pass: true, reason: mv.reason }, App.level);
+      const text = mv.reviewText || T.explainAIMove(game, { pass: true, reason: mv.reason }, App.level);
       game.pass();
-      addTeach('AI 讲解', text, 'ai');
+      addTeach(mv.reviewText ? 'KataGo 落子·实战讲解' : mv.engine ? 'KataGo 落子·规则讲解' : 'AI 讲解', text, 'ai', game.moveNumber);
     } else {
-      const text = T.explainAIMove(game, { i: mv.i }, App.level);
+      const text = mv.reviewText || T.explainAIMove(game, { i: mv.i }, App.level);
       const r = game.play(mv.i);
       if (!r.legal) { // 兜底：AI 意外非法则停一手
         console.warn('AI 非法着，改为停一手', mv.i, r.reason);
         game.pass();
-        addTeach('AI 讲解', T.explainAIMove(game, { pass: true, reason: 'no-legal' }, App.level), 'ai');
+        addTeach('AI 讲解', 'AI 未能合法落子，改为停一手。', 'ai', game.moveNumber);
       } else {
         renderer.playPulse(mv.i);
         if (r.captured && r.captured.length > 0) window.GoSound.capture(); else window.GoSound.stone();
-        addTeach('AI 讲解', text, 'ai', game.moveNumber);
+        addTeach(mv.reviewText ? 'KataGo 落子·实战讲解' : mv.engine ? 'KataGo 落子·规则讲解' : 'AI 讲解', text, 'ai', game.moveNumber);
       }
     }
     App.aiThinking = false;
@@ -180,22 +215,50 @@
   }
 
   /** 无思路时：用进阶 AI 算一手好棋，棋盘标出 + 讲解（不影响任何业务逻辑） */
-  function requestHint() {
+  async function requestHint() {
     const game = App.game;
     if (game.phase !== 'play') { toast('对局已结束'); return; }
     if (game.turn !== App.playerColor) { toast('还没轮到你'); return; }
     if (App.aiThinking) { toast('AI 正在思考…'); return; }
-    let mv;
-    try { mv = AI.chooseMove(game, 3); }
-    catch (e) { console.error('提示异常', e); toast('提示生成失败，再试一次'); return; }
+    let mv, reviewText, hintSource = '基础规则';
+    if (App.level === 4) {
+      cancelAITimer();
+      const ticket = App.aiEpoch;
+      App.aiThinking = true;
+      App.neuralPending = true;
+      render();
+      try {
+        if (!App.neuralSession) App.neuralSession = window.GoNeural.createSession({
+          workerUrl: new URL('katago/katago-worker.js', location.href).href,
+          modelUrl: new URL('katago/models/balanced.binpack', location.href).href,
+          timeoutMs: 25000,
+        });
+        const result = await App.neuralSession.analyze(game, { backend: 'wasm', visits: 12, maxTimeMs: 2500 });
+        if (ticket !== App.aiEpoch || game !== App.game || game.phase !== 'play') return;
+        mv = result.move;
+        reviewText = result.review?.text;
+        hintSource = 'KataGo（' + result.visits + ' 次搜索）';
+      } catch (e) {
+        if (ticket !== App.aiEpoch || game !== App.game || game.phase !== 'play') return;
+        stopNeural();
+        hintSource = 'KataGo 不可用，改用基础规则';
+        try { mv = AI.chooseMove(game, 3); } catch (e) { toast('提示生成失败，再试一次'); }
+      } finally {
+        if (ticket === App.aiEpoch && game === App.game) { App.neuralPending = false; App.aiThinking = false; render(); }
+      }
+      if (!mv) return;
+    } else {
+      try { mv = AI.chooseMove(game, 3); }
+      catch (e) { console.error('提示异常', e); toast('提示生成失败，再试一次'); return; }
+    }
     if (mv.pass) {
-      addTeach('提示', 'AI 算了一圈：现在盘上已经没有值得下的点，可以考虑「停一手」进入终局。', 'info');
-      toast('没有值得下的点，可考虑停一手');
+      addTeach('提示', reviewText ? reviewText : hintSource + '建议考虑停一手；不代表棋局已经结束。', 'info');
+      toast('未找到满意落点，可考虑停一手');
       return;
     }
     App.hint = mv.i;
     const coord = E.coordName(mv.i, game.size);
-    const text = '建议下在 ' + coord + '。' + T.explainAIMove(game, { i: mv.i }, 3);
+    const text = reviewText ? reviewText : hintSource + '建议下在 ' + coord + '。局部规则说明：' + T.explainAIMove(game, { i: mv.i }, 3);
     addTeach('提示', text, 'hint');
     toast('建议：' + coord + '（已标在棋盘上）');
     persist();
@@ -234,7 +297,7 @@
     const game = App.game;
     if (game.phase !== 'play' || game.turn !== App.playerColor || App.aiThinking) return;
     game.pass();
-    addTeach('你停一手', game.phase === 'scoring' ? '你停了一手，双方都停着 → 进入数子阶段。' : '你停了一手（虚着），轮到 AI。', 'info');
+    addTeach('你停一手', game.phase === 'scoring' ? '你停了一手，双方都停着 → 进入数子阶段。' : '你停了一手（虚着），轮到 AI。', 'info',game.moveNumber);
     persist();
     render();
     if (game.phase !== 'play') return;
@@ -246,7 +309,7 @@
     const game = App.game;
     if (game.phase === 'over') { toast('对局已结束'); return; }
     if (!game.moves.length) { toast('没有可以悔的棋'); return; }
-    do { game.undo(); } while (game.moves.length && game.turn !== App.playerColor);
+    do { game.undo(); } while (game.moves.length && game.turn !== App.playerColor); App.teaching=L.valid(App.teaching,game.moveNumber); clearTeachNotice(); renderTeach();
     App.pending = -1;
     App.hint = -1;
     App.showOverlay = false;
@@ -261,6 +324,7 @@
     const game = App.game;
     if (game.phase === 'over') return;
     confirmBox('认输', '确定认输吗？本局将以中盘胜负结束。', () => {
+      cancelAITimer(); stopNeural();
       game.resign(App.playerColor);
       persist();
       render();
@@ -308,7 +372,7 @@
       title = playerWon ? '恭喜，你赢了！' : 'AI 赢了这局';
       text = `数子结果：黑 ${res.black} 点，白 ${res.white} 点 + 贴目 ${res.komi} = ${res.whiteTotal} 点 → ${res.text}。` +
         (res.deadCount ? `（移除死子 ${res.deadCount} 颗）` : '') +
-        (playerWon ? ' 再接再厉，可以试试更高难度！'
+        (playerWon ? (App.level === 2 ? ' 再接再厉，可以试试入门进阶！' : (App.level === 3 && neuralSupported() ? ' 可以试试 KataGo 实验挑战！' : ' 再接再厉，复盘并巩固基础！'))
           : (res.margin <= 10 ? ' 差距不大，离赢就很近了。' : ' 这局差距有点大——回看讲解里哪里被提了子，下局记得先保护自己的棋。'));
     }
     $('resultTitle').textContent = title;
@@ -496,6 +560,10 @@
     const restored = restore();
     if (!restored || !App.game) App.game = new E.GoGame(9, 5.5);
 
+    $('katagoLevel').disabled = !neuralSupported();
+    $('katagoModeTip').textContent = neuralSupported() ? '实验档在本机运行 11 MB 模型，无需联网 API；运行失败会明确切回入门进阶。' : '直接打开 HTML 时保留两档离线陪练；实验挑战请用本地网页服务器或 Android 容器。';
+    window.addEventListener('pagehide', () => { cancelAITimer(); stopNeural(); });
+    $('teachScope').onchange=()=>{App.teachCount=$('teachScope').value==='3'?3:1;renderTeach();}; renderTeach();
     $('btnUndo').onclick = undo;
     $('btnPass').onclick = playerPass;
     $('btnHint').onclick = toggleOverlay;
@@ -503,13 +571,14 @@
     $('btnResign').onclick = resign;
     $('btnNew').onclick = () => {
       document.querySelector(`input[name="bsize"][value="${App.boardSize}"]`).checked = true;
-      document.querySelector(`input[name="level"][value="${App.level}"]`).checked = true;
+      App.level = normalizeAppLevel(App.level);
+      document.querySelector('input[name="level"][value="' + App.level + '"]').checked = true;
       document.querySelector(`input[name="color"][value="${App.playerColor}"]`).checked = true;
       showModal('mNew');
     };
     $('btnStart').onclick = () => {
       App.boardSize = parseInt(document.querySelector('input[name="bsize"]:checked').value, 10);
-      App.level = parseInt(document.querySelector('input[name="level"]:checked').value, 10);
+      App.level = normalizeAppLevel(document.querySelector('input[name="level"]:checked')?.value);
       App.playerColor = parseInt(document.querySelector('input[name="color"]:checked').value, 10);
       hideModal('mNew');
       newGame();
@@ -529,7 +598,9 @@
     };
     $('btnCloseSettings').onclick = () => {
       App.theme = $('selTheme').value;
-      App.confirmMode = $('chkConfirm').checked;
+      const confirmChoice = $('chkConfirm').checked;
+      if (confirmChoice !== App.confirmMode) { App.confirmModeExplicit = true; App.pending = -1; }
+      App.confirmMode = confirmChoice;
       App.sound = $('chkSound').checked;
       window.GoSound.setEnabled(App.sound);
       applyTheme();
@@ -549,7 +620,7 @@
       newGame();
       showModal('mHelp'); // 首次使用：弹规则说明
     } else if (App.game.moves.length) {
-      addTeach('已恢复', '已恢复上次的对局进度。', 'info');
+      renderTeach();
       if (App.game.phase === 'play' && App.game.turn !== App.playerColor) scheduleAI();
     }
   }

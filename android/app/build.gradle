@@ -7,8 +7,8 @@ android {
         applicationId "com.lzp.gotrainer"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "1.5"
+        versionCode 7
+        versionName "1.6"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -37,8 +37,6 @@ android {
             // 与 signingConfigs.release 同条件：keystore 与 keystore.properties 同时存在才用发布签名
             if (file('go-trainer-release.keystore').exists() && file('keystore.properties').exists()) {
                 signingConfig signingConfigs.release
-            } else {
-                signingConfig signingConfigs.debug
             }
         }
     }

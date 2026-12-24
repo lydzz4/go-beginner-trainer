@@ -1,0 +1,14 @@
+'use strict';
+const assert=require('node:assert/strict'), L=require('../app/js/go-teach-log.js');
+let history=[];
+for(let i=1;i<=8;i++)history=L.add(history,{move:i,tag:'AI',text:String(i),level:'ai'},i);
+assert.equal(L.view(history,8,1).current[0].move,8);
+assert.deepEqual(L.view(history,8,3).current.map(e=>e.move),[8,7,6]);
+assert.equal(L.view(history,8,3).history.length,5);
+assert.equal(L.view(history,8,1).history.length,7);
+history=L.valid(history,6);
+assert.equal(L.view(history,6,1).current[0].move,6);
+assert.equal(L.valid(JSON.parse(JSON.stringify(history)),6).length,6);
+assert.equal(L.view(L.add(history,{move:7,tag:'玩家',level:'ok',text:'新手'},7),7,1).current[0].text,'新手');
+assert.equal(L.valid([null,{move:9,tag:'AI',text:'无效'}],6).length,0);
+console.log('PASS 8 项记录显示、悔棋分支、读档校验');

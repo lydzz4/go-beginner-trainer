@@ -1,0 +1,21 @@
+'use strict';
+const assert=require('node:assert/strict');
+const E=require('../app/js/go-engine.js');const N=require('../app/js/go-neural.js');
+let count=0;
+const pos=(size,seq)=>{const g=new E.GoGame(size,5.5);for(const c of seq)assert(g.play(E.parseCoord(c,size)).legal);return g};
+const cand=(g,c,order=0,visits=5,pv=[])=>c==='pass'?{x:-1,y:-1,order,visits,pv}:{x:E.parseCoord(c,g.size)%g.size,y:Math.floor(E.parseCoord(c,g.size)/g.size),order,visits,pv};
+const response=(moves)=>({type:'katago:analyze_result',id:7,ok:true,analysis:{rootVisits:12,moves}});
+function check(name,fn){fn();count++;console.log('PASS',name)}
+check('capture explains real number',()=>{let g=pos(9,['A8','A9','B8','B9']);let before=JSON.stringify(g.toJSON());let r=N.reviewResult(g,response([cand(g,'C9')] ),7);assert.equal(r.facts.capture,2);assert.match(r.text,/提掉对方2枚/);assert.equal(JSON.stringify(g.toJSON()),before)});
+check('global tradeoff mentions available capture without invented reason',()=>{let g=pos(9,['A8','A9','B8','B9']);let r=N.reviewResult(g,response([cand(g,'E5',0,8,['E5','G3','F5']),cand(g,'C9',1,2)]),7);assert.equal(r.facts.otherCapture.coord,'C9');assert.match(r.text,/未选择该点/);assert.match(r.text,/黑E5 → 白G3 → 黑F5/);assert.match(r.text,/并非必然/);assert.doesNotMatch(r.text,/必胜|一定正确/)});
+check('rescue explains temporary safety',()=>{let g=pos(9,['A8','A9','B8','B9','E5']);let r=N.reviewResult(g,response([cand(g,'C9')]),7);assert.equal(r.facts.rescue,2);assert.match(r.text,/暂时脱离打吃/);assert.match(r.text,/不等于做活/)});
+check('remaining atari is disclosed',()=>{let g=pos(9,['A8','A9','B8','B9','E5']);let r=N.reviewResult(g,response([cand(g,'C7')]),7);assert.equal(r.facts.remainingAtari,2);assert.match(r.text,/救子与舍子/)});
+check('new atari is based on before and after liberties',()=>{let g=pos(9,['A8','B8','B7','G3']);let r=N.reviewResult(g,response([cand(g,'C8')]),7);assert.equal(r.facts.capture,0);assert.equal(r.facts.atari,1);assert.match(r.text,/只剩一口气/)});
+check('only legal candidates; duplicate and invalid continuation omitted',()=>{let g=pos(9,['C5','C6','E5','E6','D4','D7','A1','D5','D6']);assert.equal(g.koPoint,E.parseCoord('D5',9));let r=N.reviewResult(g,response([cand(g,'D5',0,8),cand(g,'F5',1,3,['F5','F5','G5']),cand(g,'F5',2,1),cand(g,'G6',3,1)]),7);assert.equal(r.candidates[0].coord,'F5');assert.deepEqual(r.candidates[0].pv,['白F5']);assert.equal(r.candidates.length,2);assert.doesNotMatch(r.text,/D5/)});
+check('mismatched PV omitted',()=>{let g=pos(9,[]);let r=N.reviewResult(g,response([cand(g,'E5',0,12,['D4','C3'])]),7);assert.deepEqual(r.candidates[0].pv,[]);assert.doesNotMatch(r.text,/参考变化/)});
+check('pass is not resignation or automatic end',()=>{let g=pos(9,['E5']);let r=N.reviewResult(g,response([cand(g,'pass',0,12,['pass','pass'])]),7);assert.match(r.text,/白棋停一手/);assert.match(r.text,/双方连续停一手/);assert.equal(r.candidates[0].pv.length,2)});
+check('valid 19x19 coordinate',()=>{let g=pos(19,['D16','Q4']);let r=N.reviewResult(g,response([cand(g,'T19',0,12,['T19','R3'])]),7);assert.match(r.text,/T19/)});
+check('unknown visits omitted rather than fabricated',()=>{let g=pos(9,[]);let r=N.reviewResult(g,response([cand(g,'E5',0,4),{x:3,y:3,order:1,pv:[]}]),7);assert.match(r.text,/D6/);assert.doesNotMatch(r.text,/NaN|undefined/)});
+check('stale id rejected',()=>{let g=pos(9,[]);assert.throws(()=>N.reviewResult(g,response([cand(g,'E5')]),8),/stale/)});
+check('malformed extra candidates cannot crash legal selection',()=>{let g=pos(9,[]);let r=N.reviewResult(g,response([null,{x:99,y:0,order:0},cand(g,'E5',1,12)]),7);assert.equal(r.candidates[0].coord,'E5');});
+console.log('TOTAL',count);

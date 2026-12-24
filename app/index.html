@@ -66,13 +66,13 @@
     </div>
 
     <div class="panel teach-panel">
-      <div class="panel-title">讲解与点评</div>
+      <div class="panel-title">当前讲解</div><label class="teach-scope" for="teachScope">显示 <select id="teachScope"><option value="1">最新一手</option><option value="3">最近三手</option></select></label><div id="teachNotice" hidden></div>
       <div id="teachLog" class="teach-log">
-        <div class="teach-empty">开始对局后，AI 的每一步讲解和你每手棋的点评都会显示在这里。</div>
+        <div class="teach-empty">下完一手后，这里会显示该手的讲解。</div>
       </div>
     </div>
 
-    <details class="panel record-card" open>
+    <details class="panel record-card" id="teachHistoryDetails"><summary id="teachHistorySummary">复盘记录（0 手）</summary><div id="teachHistory" class="teach-log"></div></details><details class="panel record-card" open>
       <summary><div class="panel-title">对局记录</div></summary>
       <div id="recordLog" class="record-list">
         <div class="rec-empty">还没有落子。</div>
@@ -94,9 +94,11 @@
     </div>
     <div class="field">
       <div class="field-label">AI 难度</div>
-      <label class="opt"><input type="radio" name="level" value="1"><b>入门</b> · 会犯错，适合第一次下棋</label>
-      <label class="opt"><input type="radio" name="level" value="2" checked><b>初级</b> · 懂提子、逃子和布局</label>
-      <label class="opt"><input type="radio" name="level" value="3"><b>进阶</b> · 会算征子，最能打</label>
+      <p class="field-label">目前两档均为初学者陪练，不对应职业或业余段位。</p>
+      <label class="opt"><input type="radio" name="level" value="2" checked><b>围棋萌新（初级）</b> · 刚学规则，练习提子、逃子和基本布局</label>
+      <label class="opt"><input type="radio" name="level" value="3"><b>初入棋道（入门进阶）</b> · 已懂基本规则，练习征子与局部判断</label>
+      <label class="opt"><input id="katagoLevel" type="radio" name="level" value="4" disabled><b>柯洁（KataGo 实验挑战）</b> · 独立神经网络引擎，称号纯属玩梗，不代表职业棋力</label>
+      <p id="katagoModeTip" class="field-label">实验挑战需要浏览器 Worker 与本地模型；文件直接打开时不可用。</p>
     </div>
     <div class="field">
       <div class="field-label">你执什么棋（黑棋先下）</div>
@@ -164,7 +166,8 @@
 
 <script src="js/go-engine.js"></script>
 <script src="js/go-ai.js"></script>
-<script src="js/go-teach.js"></script>
+<script src="js/go-neural.js"></script>
+<script src="js/go-teach.js"></script><script src="js/go-teach-log.js"></script>
 <script src="js/go-sound.js"></script>
 <script src="js/go-ui.js"></script>
 <script src="js/app.js"></script>

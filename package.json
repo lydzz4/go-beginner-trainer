@@ -5,9 +5,10 @@
     "@capacitor/core": "^8.6.2"
   },
   "scripts": {
-    "test": "node tests/test-rules.js && node tests/test-teach.js && node tests/test-ai.js && node tests/test-board-sizes.js"
+    "test": "node tests/test-rules.js && node tests/test-teach.js && node tests/test-teach-log.js && node tests/test-ai.js && node tests/test-board-sizes.js && node tests/test-life-tactics.js && node tests/test-difficulty.js && node tests/test-neural-adapter.js && node tests/test-neural-review.cjs"
   },
-  "license": "MIT",
   "name": "go-beginner-trainer",
-  "version": "1.5.0"
+  "version": "1.6.0",
+  "license": "MIT",
+  "private": true
 }

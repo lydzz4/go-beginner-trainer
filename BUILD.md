@@ -1,20 +1,25 @@
 # Android 构建
+项目使用 Capacitor 8.6.2（见 package-lock.json），Node.js 22+、JDK 21、Android SDK Platform 36 和对应构建工具。请从官方渠道安装：[Capacitor 环境](https://capacitorjs.com/docs/getting-started/environment-setup)、[Android Studio](https://developer.android.com/studio)、[Gradle](https://gradle.org/releases/)。
 
-使用 Capacitor 8.6.2（锁定于 package-lock.json）、Node.js 22+、JDK 21、Android SDK 36。建议从官方渠道安装，且将源码放到不含非 ASCII 字符的可写路径中（Android Gradle 插件对 Windows 路径有限制）。
-
-在项目根目录执行：
+建议放在不含特殊字符的路径中。项目不需要固定盘符、特定用户目录或镜像源。安装后确保 JAVA_HOME、ANDROID_HOME / SDK 路径指向本机实际位置。
+    
+在源码根目录：
 
     npm ci
     npx cap sync android
 
-进入 android 目录。Windows 执行：
+然后进入 android：
+    
+Windows:
 
     .\gradlew.bat assembleDebug
 
-Linux/macOS 执行：
+Linux/macOS:
 
     ./gradlew assembleDebug
 
-调试 APK 位于 android/app/build/outputs/apk/debug/。项目已保留原版 versionCode 6、versionName 1.5。公开候选没有复制原签名私钥或密码，生成的调试 APK 不是原正式 APK；此整理版尚未重新构建 Android。
+调试产物位于 android/app/build/outputs/apk/debug/。若失败，检查 SDK、JDK 和 Capacitor 同步结果。
 
-构建正式 APK 应使用自己的正式签名并核查依赖的许可证、NOTICE、签名及源代码一致性。切勿提交 keystore、密码、local.properties 或构建产物。未配置正式签名时，原工程的 release 配置会回退为 debug 签名，不能当作正式发布。
+正式版请使用自己保管的发布签名，绝不提交私钥或密码。本项目保留原应用的发布签名逻辑，但候选不含签名材料。未配置正式签名时 assembleRelease 生成未签名 APK；应使用自己的发布密钥签名，不得将未签名或 debug APK 当成正式签名包。正式发布前应验证签名、版本、源码资产一致性并提供 SHA-256。不能用不同密钥覆盖原有正式安装。
+
+本次 v1.6 发布验收的构建环境离线缺少 Lint 专用依赖，故未执行 Android Lint；使用正式 release 变体编译打包后独立签名核验。正常开发环境请运行完整 Lint。

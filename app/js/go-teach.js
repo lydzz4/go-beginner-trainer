@@ -108,175 +108,85 @@
     };
   }
 
-  /** AI 每步讲解。move = {i} 或 {pass:true, reason} */
-  function explainAIMove(game, move, level) {
-    if (move.pass || move.i === undefined) {
-      const r = move.reason || '';
-      if (r === 'no-legal') return '盘上已经没有可以落子的点，只能停一手（虚着）。';
-      if (r === 'follow-pass') return '对方停了一手，盘上也没有能占便宜的地方了，AI 也停一手。双方都停着就终局数子。';
-      if (r === 'move-limit') return 'AI 觉得这局已经下得很长了，先停一手。你也可以点「新对局」重新开始一盘。';
-      return 'AI 停一手（虚着）：盘面上已经没有能增加地盘的点——再下只会白费一手棋。双方都停着就进入数子。';
-    }
-    const f = features(game, move.i);
-    if (!f) return '（AI 选择了一手棋。）';
-    const c = cname(f.color), e = cname(f.enemy);
-    let text = '';
 
-    if (f.captured.length > 0) {
-      const n = f.captured.length;
-      if (n >= 3) text = `${c}棋下在 ${f.coord}，一口气提掉了 ${n} 颗${e}子——这块棋早就被围得只剩最后一口气，现在彻底没气了。提子是最实在的收获，这几颗子直接变成${c}棋的地盘。`;
-      else if (n === 2) text = `${c}棋下在 ${f.coord}，把 2 颗${e}子一起提掉，收获不小！被提的子从棋盘上拿掉，这里就是${c}棋的地盘了。`;
-      else text = `${c}棋下在 ${f.coord}，把那颗${e}子提掉了。被提的子从棋盘上拿掉，这里变成了${c}棋的地盘。`;
-      if (f.ko2 >= 0) text += `另外注意：这一手是“提劫”，按规则${e}方不能马上回提，必须先在别处下一手（找劫材）。`;
-      text += ` 下一步打算：提子后这一带变厚实了，可以借势往边上开拆，或者相机打入对方阵地。`;
-      return text;
+  // 按实际盘面事实讲解；不把启发式估计当成确定地盘或死活结论。
+  function advice(game, f) {
+    const e=cname(f.enemy);
+    if(f.ko2>=0) return '这是劫争，'+e+'棋不能立即回提，需先在别处下一手。';
+    if(f.selfAtari){
+      const lib=f.sim.group.libs[0];
+      const reply=simulate(f.sim.board,game.neighbors,f.ko2,lib,f.enemy);
+      return reply.legal && reply.captured.includes(f.i)
+        ? e+'棋可考虑在 '+coordName(lib,game.size)+' 提掉这组棋。'
+        : '先检查最后一口气，以及对方能否合法提子。';
     }
-
-    if (f.selfAtari && level === 1) {
-      return `${c}棋下在 ${f.coord}——这一手下完自己只剩一口气，是个失误，下一手就会被提掉。（入门级 AI 会犯错，抓住机会！）`;
+    if(f.newAtaris.length){
+      const n=f.newAtaris[0], g=getGroup(f.sim.board,game.neighbors,n.stones[0]), lib=g.libs[0];
+      if(lib!==undefined && simulate(f.sim.board,game.neighbors,f.ko2,lib,f.enemy).legal)
+        return e+'棋可以考虑在 '+coordName(lib,game.size)+' 补气，再看是否安全。';
+      return '注意这组棋的最后一口气，能否救出仍需计算。';
     }
-
-    if (f.newAtaris.length >= 2) {
-      return `双打吃！${f.coord} 这一手同时打吃两块${e}棋——对方一次只能救一块，另一块下一手就能提掉。 下一步打算：别急着提，先看它怎么应，再决定吃哪边还是脱先占大场。`;
-    }
-
-    if (f.saved.length > 0) {
-      const sv = f.saved[0];
-      return `这一手把刚才只剩一口气的${c}棋（${sv.size} 颗子）接了出去，现在有了 ${sv.libs} 口气，暂时安全了。被打吃的棋要第一时间处理，这是基本功。 下一步打算：气多了之后，可以反过来打吃周围孤立的${e}棋，或者继续往外跑。`;
-    }
-
-    if (f.newAtaris.length === 1) {
-      const na = f.newAtaris[0];
-      let t = `打吃：这一手让 ${na.coord} 附近那块 ${na.size} 颗子的${e}棋只剩最后一口气。对方要么逃跑、要么连接、要么反打一手，不然下一手就会被提掉。`;
-      if (!na.escapeEasy) t += `这块棋延一口气后还是会被打吃，想逃出去并不容易。`;
-      t += na.escapeEasy
-        ? ` 下一步打算：对方多半会往外逃，逃的时候顺势把外围围厚，或者先脱先占别的大场。`
-        : ` 下一步打算：这块棋基本逃不掉——对方不管，下一手就提；它来救，就顺势攻击周围。`;
-      return t;
-    }
-
-    if (f.merges) {
-      return `连接：这一手把 ${f.ownPreChainCount} 块${c}棋连成一体，气变多了，也不容易被切断。把弱棋连厚实是稳妥的下法。 下一步打算：连成一体后没有断点，可以放心往外面发展，这块棋暂时不用再操心了。`;
-    }
-
-    if (f.cuts) {
-      return `切断！这一手下在${e}棋两块棋中间，把它们隔开了。接下来两块棋都得各自处理，${e}棋两边忙。 下一步打算：两边轮流施加压力，让对方顾此失彼；它补哪边，另一边就是你的机会。`;
-    }
-
-    if (f.invades) {
-      return `打入：这一手下进了${e}棋的势力范围，目的是不让对方把空围完。能不能活出来是关键——活了就破掉不少地盘。 下一步打算：要么就地做眼求活，要么等机会连回大部队，别轻易放弃。`;
-    }
-
-    if (f.fillsOwnSolid) {
-      return `这一手棋下在了${c}棋自己围住的空里——数子法下这样下不会增加地盘，等于白费一手，一般应下在别处或停一手。${level === 1 ? '（入门 AI 偶尔会随手，这就是你的机会。）' : ''}`;
-    }
-
-    if (f.cornerZone && f.moveNumber <= f._sc.cornerLimit) {
-      if (f.nearEnemyCorner) return `挂角：贴着对方在角上的棋下，不让它舒服地把角围完。角上最容易出实地，布局阶段要抢先占角。 下一步打算：对方应对之后，可以借劲往边上开拆，或者继续压过去取外势。`;
-      if (f.nearOwnCorner) return `守角：把自己角上的棋补厚实，稳稳地把角上地盘收进囊中。 下一步打算：角围稳了，接下来把重心转到边上或中腹。`;
-      return `占角：布局先抢角——角上用最少的子围最多的空，${f.coord} 是角上的好点。 下一步打算：接下来可以沿着边往两边开拆，把角上的实地连出去。`;
-    }
-
-    if (f.moveNumber >= f._sc.endgameAt && f.line <= 3) {
-      return `收官：大块的地盘都占得差不多了，这手棋在边界上再抠一点。别小看这些小地方——盘面接近时它们能决定胜负。 下一步打算：继续挑盘面上最大的那处官子下。`;
-    }
-
-    if (f.line >= 2) {
-      return `这手棋向开阔的地方发展，把棋下得舒展一些——先占大场，方便以后围空和做眼。 下一步打算：先占住这处大场，再根据对方的动向决定攻守。`;
-    }
-
-    if (level === 1) {
-      return `${c}棋随手下了 ${f.coord}，没有明显的战术目的。入门级的 AI 就是这个水平——看到它的漏洞，就抓住机会惩罚它！`;
-    }
-    return `${c}棋下在 ${f.coord}，是一手平稳的行棋。`;
+    if(f.saved.length) return '多了气不代表已经活棋，继续留意连接和逃跑空间。';
+    if(f.captured.length) return '检查双方剩余棋子的气和空点归属。';
+    if(f.fillsOwnEye) return '通常应保留自己的眼，可以考虑下在别处。';
+    if(f.merges) return '检查连成一组后剩余多少气，再考虑进攻。';
+    return '先观察附近棋子的气和连接，再决定下一手。';
   }
-
-  /** 玩家落子评价（game 为落子前局面）。返回 {level, text} */
-  function evaluatePlayerMove(game, i) {
-    const f = features(game, i);
-    if (!f) return { level: 'warn', text: '【疑问手】这里不能落子哦。' };
-    const e = cname(f.enemy);
-    const notes = [];
-    let verdict = 'ok'; // ok < nice < good / ok < warn < bad
-
-    const rank = { ok: 0, nice: 1, warn: 1.5, good: 2, bad: 2.5 };
-    const setVerdict = v => { if (v === 'bad' || v === 'good' || (rank[v] > rank[verdict])) verdict = v; };
-
-    if (f.captured.length > 0) {
-      const n = f.captured.length;
-      notes.push(n >= 2 ? `提掉 ${n} 颗${e}子，实打实的收获` : `提掉 1 颗${e}子`);
-      setVerdict('good');
+  function fact(game,f){
+    const c=cname(f.color),e=cname(f.enemy);
+    if(f.captured.length) return '提掉 '+f.captured.length+' 颗'+e+'子，被提的位置成为空点，归属尚未确定。';
+    if(f.selfAtari) return '自己的棋组只剩一口气（撞气），有被提走的危险。';
+    if(f.newAtaris.length>=2) return '双打吃：同时让 '+f.newAtaris.length+' 组'+e+'棋只剩一口气；仍要考虑对方反击或同时救棋。';
+    if(f.newAtaris.length){
+      const n=f.newAtaris[0];
+      return '打吃：'+n.coord+' 附近 '+n.size+' 颗'+e+'子只剩一口气（相邻的空点）。';
     }
-    if (f.saved.length > 0) {
-      notes.push(`先救只剩一口气的棋（${f.saved[0].size} 颗子），处理了最紧急的问题`);
-      setVerdict('good');
+    if(f.saved.length) return '让原先只剩一口气的 '+f.saved[0].size+' 颗'+c+'子增加到 '+f.saved[0].libs+' 口气，暂时缓解危险。';
+    if(f.merges) return '连接了 '+f.ownPreChainCount+' 组'+c+'棋，现在整组有 '+f.sim.group.libs.length+' 口气。';
+    if(f.fillsOwnEye) return '填了一个自己的眼（棋块内部的空点），通常会减少自己的气。';
+    if(f.cuts) return '落在多组对方棋附近，双方后续连接情况值得关注。';
+    if(f.invades) return '按影响力粗估，落点靠近对方势力范围；能否活下来仍需判断。';
+    if(f.fillsOwnSolid) return '按影响力粗估，落点靠近己方势力范围，不一定增加地盘。';
+    if(f.cornerZone && f.line===2 && f.moveNumber<=f._sc.cornerLimit) return '布局阶段在靠近角落的位置落子，角部通常比较容易围空。';
+    return '这手没有发现明显的提子、打吃或救子等战术变化。';
+  }
+  function explainAIMove(game,move,level){
+    if(move.pass || move.i===undefined){
+      if(move.reason==='no-legal') return 'AI 停一手：当前未找到合法落点。双方连续停着才进入数子。';
+      if(move.reason==='move-limit') return 'AI 停一手：达到练习局手数限制，不代表棋已下完。';
+      return 'AI 停一手（虚着）：当前策略没有选到满意落点，不代表盘上没有可下之处。双方连续停着才进入数子。';
     }
-    if (f.newAtaris.length >= 2) {
-      notes.push('双打吃！对方一次只能救一块');
-      setVerdict('good');
-    } else if (f.newAtaris.length === 1) {
-      notes.push(`打吃对方一块 ${f.newAtaris[0].size} 颗子的棋${f.newAtaris[0].escapeEasy ? '（对方还能逃）' : '（对方很难逃出去）'}`);
-      setVerdict('nice');
+    const f=features(game,move.i);
+    if(!f) return '这不是合法落点。';
+    const detail=fact(game,f);
+    return cname(f.color)+'棋下在 '+f.coord+'。'+detail+' 下一步建议：'+advice(game,f);
+  }
+  function evaluatePlayerMove(game,i){
+    const f=features(game,i);
+    if(!f){
+      const r=game.tryMove(i,game.turn).reason;
+      const desc={occupied:'已有棋子',suicide:'落子后无气且无法提子',ko:'劫争禁止立即回提，请先在别处下一手'};
+      return {level:'warn',text:'【疑问手】这里不能落子：'+(desc[r]||'不符合规则')+'。'};
     }
-    if (f.merges) {
-      notes.push('把两块棋连接起来，更安全了');
-      setVerdict('nice');
-    }
-    if (f.cuts) {
-      notes.push('切断对方，让两边棋都要处理');
-      setVerdict('nice');
-    }
-    if (f.selfAtari) {
-      if (f.captured.length > 0) {
-        notes.push(`提掉 ${f.captured.length} 颗${e}子后自己只剩一口气，对方一手就能全提回去（除非提的是大龙且算清了转换，否则不划算）`);
-        verdict = 'warn';
-      } else {
-        const big = f.sim.group.stones.length >= 3;
-        notes.push(big
-          ? `这手把自己 ${f.sim.group.stones.length} 颗子的棋撞得只剩一口气，对方下一手就能全部提掉`
-          : '这手棋把自己下到只剩一口气（撞气），容易被提，一般不这么下');
-        setVerdict(big ? 'bad' : 'warn');
+    let v='ok', detail=fact(game,f), next=advice(game,f);
+    if(f.selfAtari){
+      v=f.sim.group.stones.length>=3&&!f.captured.length&&f.ko2<0?'bad':'warn';
+      detail=(f.captured.length?'提掉 '+f.captured.length+' 颗对方棋后，':'')+'自己的棋组只剩一口气（撞气），先核对对方是否可以提子。';
+    }else if(f.fillsOwnEye){
+      v='bad';detail='把自己的眼填掉了，通常会减少气。';next='考虑下在其他地方。';
+    }else if(f.captured.length||f.saved.length)v='good';
+    else if(f.newAtaris.length||f.merges)v='nice';
+    else if(f.stillAtari.length){
+      const ch=f.stillAtari[0];v='warn';detail='你在 '+coordName(ch.stones[0],game.size)+' 附近的 '+ch.stones.length+' 颗棋仍只剩一口气。';next='先检查这组棋是否可以延气、连接或反提。';
+    }else if(f.missedCaptures.length){
+      const ch=f.missedCaptures[0],lib=ch.libs[0],trial=game.tryMove(lib,game.turn);
+      if(trial.legal&&trial.captured.some(s=>ch.stones.includes(s))){
+        v='warn';detail='对方 '+coordName(ch.stones[0],game.size)+' 附近的一组棋原本只剩一口气。';next='原先可以在 '+coordName(lib,game.size)+' 提掉它；本手是否更好，还要看全局。';
       }
     }
-    if (f.fillsOwnEye) {
-      notes.push('把自己的眼填掉了——眼是棋的命根子，填眼等于自己紧自己的气');
-      setVerdict('bad');
-    }
-    if (f.missedCaptures.length > 0) {
-      const ch = f.missedCaptures[0];
-      notes.push(`对方一块 ${ch.stones.length} 颗子的棋（${coordName(ch.stones[0], game.size)}）只剩一口气，你本来可以提掉它`);
-      setVerdict('warn');
-    }
-    if (f.stillAtari.length > 0) {
-      const ch = f.stillAtari[0];
-      notes.push(`你还有一块 ${ch.stones.length} 颗子的棋（${coordName(ch.stones[0], game.size)}）只剩一口气没处理，通常要先救它`);
-      setVerdict('warn');
-    }
-    if (f.fillsOwnSolid) {
-      notes.push('这一点在自己围住的空里：数子法下这手不会增加地盘，等于白费一手，可以下别处或停一手');
-      setVerdict('warn');
-    }
-    if (f.line === 0 && f.moveNumber < f._sc.earlyLineLimit && f.captured.length === 0 && f.saved.length === 0 && verdict === 'ok') {
-      notes.push('一线（贴着边的第一路）此刻价值很小，一般留到最后收官再下');
-      setVerdict('warn');
-    }
-
-    const title = { good: '好棋', nice: '不错', ok: '一般', warn: '疑问手', bad: '坏棋' }[verdict];
-    let text = `【${title}】你下在 ${f.coord}`;
-    if (notes.length) text += '：' + notes.join('；') + '。';
-    else {
-      // 无显著特征时按粗估增量给结论
-      const pre = GoAI.evalFor(game, game.board, f.color);
-      const after = GoAI.evalFor(game, f.sim.board, f.color);
-      const d = after - pre;
-      if (d >= 2) text += `：稳稳地占住了地盘（粗估约 ${Math.round(d)} 点），不错的方向。`;
-      else if (d >= 0.5) text += '：占到了一些地盘，方向没问题。';
-      else if (d >= -0.2) text += '：这手棋影响不大，可以找更大的地方下。';
-      else text += '：这一手几乎没有收获（粗估为负），可能下小了或者下重了。';
-    }
-    return { level: verdict, text };
+    const title={good:'好棋',nice:'不错',ok:'一般',warn:'疑问手',bad:'坏棋'}[v];
+    return {level:v,text:'【'+title+'】你下在 '+f.coord+'。'+detail+' 下一步建议：'+next};
   }
-
   /** 局势粗估文本 */
   function situationText(game) {
     const inf = influenceMap(game.board, game.neighbors, game.size);
@@ -285,7 +195,7 @@
     const wTotal = w + game.komi;
     const diff = b - wTotal;
     const leader = diff >= 0 ? '黑' : '白';
-    return `局势粗估（影响力估算，含贴目 ${game.komi}）：黑约 ${b} 点，白约 ${w} 点 + 贴目 = ${wTotal} 点 → ${leader}方领先约 ${Math.abs(Math.round(diff * 2) / 2)} 点。仅供参考：还没死透的棋按现状估算。`;
+    return `局势粗估（影响力估算，含贴目 ${game.komi}）：黑约 ${b} 点，白约 ${w} 点 + 贴目 = ${wTotal} 点 → ${leader}方领先约 ${Math.abs(Math.round(diff * 2) / 2)} 点。这是影响力粗估，不是终局数子或胜负判定。空点归属、死活和后续落子仍会改变结果。`;
   }
 
   /** 数子阶段引导 */

@@ -11,7 +11,7 @@
  */
 (function (global) {
   const E = global.GoEngine;
-  const { EMPTY, BLACK, WHITE, opp, getGroup, allChains, chainsInAtari, isTrueEye, simulate, influenceMap } = E;
+  const { EMPTY, BLACK, WHITE, opp, getGroup, allChains, chainsInAtari, isTrueEye, simulate, influenceMap, bensonPassAlive } = E;
 
   // ---------- 通用工具 ----------
 
@@ -26,16 +26,49 @@
     };
   }
 
-  /** 所有合法着点（含 eyeFill 标记：填自己真眼且无提子） */
+  /**
+   * Reuse the engine's conservative Benson pass-alive classification.
+   * Only protect SMALL empty regions bounded entirely by pass-alive stones.
+   * Larger, disputed, or mixed-boundary spaces remain playable (including
+   * invasions); never mark an unknown group dead just because it is surrounded.
+   */
+  function settledPoints(game, color) {
+    const { board, neighbors, size } = game;
+    const alive = bensonPassAlive(board, neighbors, size, color);
+    const result = new Set();
+    if (!alive.size) return result;
+    const seen = new Uint8Array(board.length);
+    for (let i = 0; i < board.length; i++) {
+      if (seen[i] || board[i] !== EMPTY) continue;
+      const pts = [i], boundary = new Set();
+      seen[i] = 1;
+      for (let k = 0; k < pts.length; k++) {
+        for (const nb of neighbors[pts[k]]) {
+          if (board[nb] === EMPTY) {
+            if (!seen[nb]) { seen[nb] = 1; pts.push(nb); }
+          } else boundary.add(nb);
+        }
+      }
+      if (pts.length <= 9 && boundary.size &&
+          [...boundary].every(p => board[p] === color && alive.has(p))) {
+        for (const p of pts) result.add(p);
+      }
+    }
+    return result;
+  }
+
+  /** All legal points, with non-capturing settled-area moves flagged. */
   function legalMovesFiltered(game) {
     const color = game.turn;
+    const ownSettled = settledPoints(game, color);
+    const enemySettled = settledPoints(game, opp(color));
     const out = [];
     for (let i = 0; i < game.board.length; i++) {
       if (game.board[i] !== EMPTY) continue;
       const sim = simulate(game.board, game.neighbors, game.koPoint, i, color);
       if (!sim.legal) continue;
       const eyeFill = isTrueEye(game.board, game.neighbors, game.size, i, color) && sim.captured.length === 0;
-      out.push({ i, sim, eyeFill });
+      out.push({ i, sim, eyeFill, settledWaste: !sim.captured.length && (ownSettled.has(i) || enemySettled.has(i)) });
     }
     return out;
   }
@@ -111,7 +144,45 @@
       if (gAfter.libs.length >= 2) saved.push({ stones: ch.stones, size: ch.stones.length, libs: gAfter.libs.length });
     }
 
-    const selfAtari = sim.group.libs.length === 1; // 落子后自身仅 1 气（无论是否提过子，都需评估）
+    const selfAtari = sim.group.libs.length === 1;
+    // Inspect whether the opponent can ACTUALLY capture immediately (ko and
+    // suicide included). A capture that loses a bigger connected chain is a trap.
+    let immediateLoss = 0;
+    if (selfAtari) {
+      const reply = simulate(sim.board, game.neighbors, sim.ko2, sim.group.libs[0], enemy);
+      if (reply.legal && reply.captured.includes(m.i)) immediateLoss = reply.captured.length;
+    }
+
+    // If we ignore our already-atari chains, how many stones can the
+    // opponent take on the very next legal move? Reuse precomputed threatened
+    // chains; friendly stones cannot lose liberties elsewhere except by merging.
+    let replyCapture = immediateLoss;
+    const replyPoints = new Set();
+    for (const ch of preOwnAtari) {
+      const after = getGroup(sim.board, game.neighbors, ch.stones[0]);
+      if (after.libs.length === 1) replyPoints.add(after.libs[0]);
+    }
+    if (selfAtari) replyPoints.add(sim.group.libs[0]);
+    for (const lib of replyPoints) {
+      const reply = simulate(sim.board, game.neighbors, sim.ko2, lib, enemy);
+      if (reply.legal) replyCapture = Math.max(replyCapture, reply.captured.length);
+    }
+
+    // Approximate eye-making, not a full life/death verdict. Count distinct
+    // true eyes belonging to the connected chain, before and after this move.
+    const oldEyes = new Set();
+    const seenOwn = new Set();
+    for (const nb of game.neighbors[m.i]) {
+      if (game.board[nb] !== color || seenOwn.has(nb)) continue;
+      const old = getGroup(game.board, game.neighbors, nb);
+      for (const p of old.stones) seenOwn.add(p);
+      for (const l of old.libs) {
+        if (isTrueEye(game.board, game.neighbors, game.size, l, color)) oldEyes.add(l);
+      }
+    }
+    const afterEyes = sim.group.libs.filter(l => isTrueEye(sim.board, game.neighbors, game.size, l, color)).length;
+    const eyeGain = Math.max(0, afterEyes - oldEyes.size);
+    const makesTwoEyes = oldEyes.size < 2 && afterEyes >= 2;
 
     // 新打吃：落子后相邻敌链气=1 且此前不是
     const newAtaris = [];
@@ -119,9 +190,9 @@
     for (const nb of game.neighbors[m.i]) {
       if (sim.board[nb] !== enemy) continue;
       const gE = getGroup(sim.board, game.neighbors, nb);
-      if (seenG.has(gE.stones[0])) continue;
-      seenG.add(gE.stones[0]);
-      const wasAtari = preEnemyAtari.some(p => p.stones[0] === gE.stones[0]);
+      if (gE.stones.some(s => seenG.has(s))) continue;
+      for (const s of gE.stones) seenG.add(s);
+      const wasAtari = preEnemyAtari.some(p => p.stones.includes(nb));
       if (gE.libs.length === 1 && !wasAtari) newAtaris.push({ stones: gE.stones, size: gE.stones.length });
     }
 
@@ -139,7 +210,7 @@
     const ownPreChains = new Set();
     for (const nb of game.neighbors[m.i]) {
       if (game.board[nb] !== color) continue;
-      ownPreChains.add(getGroup(game.board, game.neighbors, nb).stones[0]);
+      ownPreChains.add(Math.min(...getGroup(game.board, game.neighbors, nb).stones));
     }
     const merges = ownPreChains.size >= 2;
 
@@ -147,22 +218,25 @@
     const enemyPostChains = new Set();
     for (const nb of game.neighbors[m.i]) {
       if (sim.board[nb] !== enemy) continue;
-      enemyPostChains.add(getGroup(sim.board, game.neighbors, nb).stones[0]);
+      enemyPostChains.add(Math.min(...getGroup(sim.board, game.neighbors, nb).stones));
     }
     const cuts = enemyPostChains.size >= 2;
 
-    return { i: m.i, sim, saved, selfAtari, newAtaris, atariEscapeEasy, merges, cuts };
+    return { i: m.i, sim, saved, selfAtari, immediateLoss, replyCapture, eyeGain, makesTwoEyes, newAtaris, atariEscapeEasy, merges, cuts };
   }
 
   function tacticalScore(game, m) {
     const t = m.tac;
     let s = 0;
     if (t.sim.captured.length) s += 14 + 4 * t.sim.captured.length;
-    for (const sv of t.saved) s += 12 + 2 * sv.size;
-    if (t.selfAtari) {
-      s -= 40;
-      if (t.sim.captured.length >= 1) s += 8 * t.sim.captured.length; // 提子转换可折算补偿（如提大龙后撞气值得下）
-    }
+    for (const sv of t.saved) s += 10 + 3 * sv.size;
+    if (t.eyeGain && t.sim.group.stones.length >= 3) s += 5 * t.eyeGain;
+    if (t.makesTwoEyes && t.sim.group.stones.length >= 3) s += 16;
+    if (t.immediateLoss) {
+      s -= 10 + 5 * t.immediateLoss;
+      if (t.immediateLoss >= t.sim.captured.length) s -= 24;
+    } else if (t.selfAtari) s -= 6; // ko-protected capture is not an immediate loss
+    s -= 2 * Math.max(0, t.replyCapture - t.immediateLoss - 2); // ignoring a larger atari has a material cost
     if (t.newAtaris.length >= 2) s += 10;
     else if (t.newAtaris.length === 1) {
       // 对方能轻松延气逃脱的打吃几乎无收益，只记极小分
@@ -249,9 +323,7 @@
     const SC = boardScales(game);
     if (game.moveNumber >= SC.moveLimit) return { pass: true, reason: 'move-limit' };
     const legal = legalMovesFiltered(game);
-    const pool = legal.filter(m => !m.eyeFill && !(m.sim.group.libs.length === 1 && m.sim.captured.length === 0));
-    let real = pool.length ? pool : legal.filter(m => !m.eyeFill); // 回退时不填自己的眼
-    if (!real.length) return { pass: true, reason: 'no-legal' };
+    const real = legal.filter(m => !m.eyeFill && !m.settledWaste && !(m.sim.group.libs.length === 1 && m.sim.captured.length === 0));
     if (!real.length) return { pass: true, reason: 'no-legal' };
 
     const capMoves = real.filter(m => m.sim.captured.length > 0);
@@ -295,7 +367,7 @@
     const SC = boardScales(game);
     if (game.moveNumber >= SC.moveLimit) return { pass: true, reason: 'move-limit' };
     const inf = influenceMap(game.board, game.neighbors, game.size);
-    const pool = legalMovesFiltered(game).filter(m => !m.eyeFill);
+    const pool = legalMovesFiltered(game).filter(m => !m.eyeFill && !m.settledWaste);
     if (!pool.length) return { pass: true, reason: 'no-legal' };
     const scored = pool.map(m => {
       m.tac = moveTactics(game, m);
@@ -314,7 +386,7 @@
     if (game.moveNumber >= SC.moveLimit) return { pass: true, reason: 'move-limit' };
     const color = game.turn, enemy = opp(color);
     const inf = influenceMap(game.board, game.neighbors, game.size);
-    const pool = legalMovesFiltered(game).filter(m => !m.eyeFill);
+    const pool = legalMovesFiltered(game).filter(m => !m.eyeFill && !m.settledWaste);
     if (!pool.length) return { pass: true, reason: 'no-legal' };
     const preEval = evalFor(game, game.board, color);
     const scored = pool.map(m => {
@@ -325,9 +397,22 @@
       s += (after - preEval) * 0.35;
       // 征子修正：逃子是否徒劳（对所有获救链逐一检查）
       for (const ch of m.tac.saved) {
-        const r = readLadder(game.board, game.neighbors, game.koPoint, ch.stones, color, 12);
-        if (r === 'dead') s -= 4;
-        else if (r === 'alive') s += 2;
+        // Test the actual saved chain AFTER this candidate, rather than reading
+        // the same pre-move board for every possible rescue.
+        const g = getGroup(m.sim.board, game.neighbors, ch.stones[0]);
+        if (g.libs.length >= 3) { s += 2; continue; }
+        let forced = false;
+        for (const lib of g.libs) {
+          const attack = simulate(m.sim.board, game.neighbors, m.sim.ko2, lib, enemy);
+          if (!attack.legal) continue;
+          if (attack.captured.includes(ch.stones[0])) { forced = true; break; }
+          const threatened = getGroup(attack.board, game.neighbors, ch.stones[0]);
+          if (threatened.libs.length === 1 &&
+              readLadder(attack.board, game.neighbors, attack.ko2, threatened.stones, color, 6) === 'dead') {
+            forced = true; break;
+          }
+        }
+        if (forced) s -= 8 + ch.size;
       }
       // 打吃是否真的追死（征子有利）
       if (m.tac.newAtaris.length === 1) {
@@ -352,7 +437,11 @@
     return chooseL3(game, rng);
   }
 
-  const GoAI = { chooseMove, readLadder, moveTactics, legalMovesFiltered, mulberry32, evalFor, lineOf, boardScales };
+  // Training UI uses the established internal IDs 2 and 3. Legacy level 1
+  // saves are upgraded to 2; keep level 1 available only for regression tests.
+  function normalizeTrainingLevel(level) { return Number(level) === 3 ? 3 : 2; }
+
+  const GoAI = { normalizeTrainingLevel, chooseMove, readLadder, moveTactics, legalMovesFiltered, settledPoints, mulberry32, evalFor, lineOf, boardScales };
   global.GoAI = GoAI;
   if (typeof module !== 'undefined' && module.exports) module.exports = GoAI;
 })(typeof window !== 'undefined' ? window : globalThis);
